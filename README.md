@@ -26,6 +26,16 @@ How the two functions handle this:
   between categories on the same side of the ball keep ESPN's order, as before.
 - `statistics_by_category(payload)` returns `{category: {stat: value}}` and
   loses nothing. Use it when the category matters.
+
+**Known limitation.** Names repeated across categories on the same side of the
+ball still resolve by ESPN's order: the later category wins. Examples include
+`totalTouchdowns` and `twoPointRecConvs` (passing/rushing/receiving vs
+scoring), and `yardsPerGame` and `totalYards` (passing vs rushing vs
+receiving). A live 2026 scan found values that disagree for some of these,
+such as `totalTouchdowns` and `twoPointRecConvs`. They mean subtly different
+things, and nothing has yet shown which one a consumer needs. So the flat view
+keeps its previous behaviour, and a caller that depends on one of these names
+should read it from `statistics_by_category()`.
 - `dynasty_core.fantasycalc`: FantasyCalc dynasty values, indexes, and grades
 - `dynasty_core.settings`: package-owned FantasyCalc query-profile defaults
 
