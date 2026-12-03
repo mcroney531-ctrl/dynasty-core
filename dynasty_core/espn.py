@@ -164,7 +164,7 @@ def get_recent_game_logs(espn_athlete_id: str, limit: int = 3, position: str | N
         if stats_ref:
             try:
                 entry["stats"] = fantasy_relevant_stats(
-                    flatten_statistics(get_injury_detail(stats_ref)), position
+                    flatten_statistics(get_injury_detail(stats_ref), position), position
                 )
             except Exception:  # noqa: BLE001 — skip a game rather than lose them all
                 continue
@@ -191,13 +191,58 @@ def get_recent_game_logs(espn_athlete_id: str, limit: int = 3, position: str | N
     }
 
 
-def flatten_statistics(stats_response: dict) -> dict[str, float]:
-    """Flatten ESPN's nested category/stat structure into {stat_name: value}."""
-    flat: dict[str, float] = {}
-    categories = stats_response.get("splits", {}).get("categories", [])
-    for cat in categories:
+# Positions whose numbers live in ESPN's defensive categories.
+_DEFENSIVE_POSITIONS = frozenset({
+    "DL", "DE", "DT", "NT", "EDGE", "LB", "ILB", "OLB", "MLB", "DB", "CB", "S", "SS", "FS",
+})
+
+
+def _is_defensive_category(name: str | None) -> bool:
+    # "defensive" and "defensiveInterceptions" in ESPN's payloads.
+    return (name or "").startswith("defensive")
+
+
+def statistics_by_category(stats_response: dict) -> dict[str, dict[str, float | None]]:
+    """ESPN's stats keyed by category, then stat name: {category: {stat: value}}.
+
+    Lossless. ESPN reuses stat names across categories with different
+    meanings ("interceptions" thrown under passing, made under
+    defensiveInterceptions; "sacks" taken vs made; "stuffs" suffered vs
+    made). Use this when the category matters; flatten_statistics() has to
+    pick one value per name.
+    """
+    out: dict[str, dict[str, float | None]] = {}
+    for cat in stats_response.get("splits", {}).get("categories", []):
+        bucket = out.setdefault(cat.get("name") or "", {})
         for stat in cat.get("stats", []):
-            flat[stat["name"]] = stat.get("value")
+            bucket[stat["name"]] = stat.get("value")
+    return out
+
+
+def flatten_statistics(stats_response: dict, position: str | None = None) -> dict[str, float]:
+    """Flatten ESPN's nested category/stat structure into {stat_name: value}.
+
+    When a name appears in more than one category, the player's side of the
+    ball decides which value is kept. For an offensive player (the default,
+    including position None) a defensive category never overrides an
+    offensive one: a quarterback's "interceptions" are the ones he threw, not
+    the defensiveInterceptions zero that ESPN lists after them. For a
+    defender (position in _DEFENSIVE_POSITIONS) it is the reverse. Collisions
+    between categories on the same side keep the order ESPN returns them in
+    (the later category wins), as before. statistics_by_category() keeps
+    every value.
+    """
+    defender = (position or "").upper() in _DEFENSIVE_POSITIONS
+    flat: dict[str, float] = {}
+    side_of: dict[str, bool] = {}   # name -> whether the kept value is from the player's side
+    for cat in stats_response.get("splits", {}).get("categories", []):
+        own_side = _is_defensive_category(cat.get("name")) == defender
+        for stat in cat.get("stats", []):
+            name = stat["name"]
+            if name in flat and side_of[name] and not own_side:
+                continue        # the other side of the ball never shadows the player's own
+            flat[name] = stat.get("value")
+            side_of[name] = own_side
     return flat
 
 
